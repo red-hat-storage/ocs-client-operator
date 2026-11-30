@@ -1,6 +1,6 @@
 module github.com/red-hat-storage/ocs-client-operator/api
 
-go 1.25.11
+go 1.25.13
 
 require k8s.io/apimachinery v0.31.0
 
