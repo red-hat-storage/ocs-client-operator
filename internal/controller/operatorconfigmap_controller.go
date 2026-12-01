@@ -467,15 +467,18 @@ func (c *OperatorConfigMapReconciler) Reconcile(ctx context.Context, req ctrl.Re
 			return ctrl.Result{}, err
 		}
 
-		prometheusRule := &monitoringv1.PrometheusRule{}
-		if err := k8sYAML.NewYAMLOrJSONDecoder(bytes.NewBufferString(string(pvcPrometheusRules)), 1000).Decode(prometheusRule); err != nil {
-			c.log.Error(err, "Unable to retrieve prometheus rules.", "prometheusRule", klog.KRef(prometheusRule.Namespace, prometheusRule.Name))
+		desiredPrometheusRule := &monitoringv1.PrometheusRule{}
+		if err := k8sYAML.NewYAMLOrJSONDecoder(bytes.NewBufferString(string(pvcPrometheusRules)), 1000).Decode(desiredPrometheusRule); err != nil {
+			c.log.Error(err, "Unable to retrieve prometheus rules.", "prometheusRule", klog.KRef(desiredPrometheusRule.Namespace, desiredPrometheusRule.Name))
 			return ctrl.Result{}, err
 		}
 
+		prometheusRule := &monitoringv1.PrometheusRule{}
+		prometheusRule.SetName(desiredPrometheusRule.Name)
 		prometheusRule.SetNamespace(c.OperatorNamespace)
 
 		err = c.createOrUpdate(prometheusRule, func() error {
+			prometheusRule.Spec = desiredPrometheusRule.Spec
 			applyLabels(c.operatorConfigMap.Data["OCS_METRICS_LABELS"], &prometheusRule.ObjectMeta)
 			return c.own(prometheusRule)
 		})
@@ -486,15 +489,18 @@ func (c *OperatorConfigMapReconciler) Reconcile(ctx context.Context, req ctrl.Re
 
 		c.log.Info("prometheus rules deployed", "prometheusRule", klog.KRef(prometheusRule.Namespace, prometheusRule.Name))
 
-		clientAlertRule := &monitoringv1.PrometheusRule{}
-		if err := k8sYAML.NewYAMLOrJSONDecoder(bytes.NewBufferString(string(clientAlertPrometheusRules)), 1000).Decode(clientAlertRule); err != nil {
-			c.log.Error(err, "Unable to retrieve client alert prometheus rules.", "prometheusRule", klog.KRef(clientAlertRule.Namespace, clientAlertRule.Name))
+		desiredClientAlertRule := &monitoringv1.PrometheusRule{}
+		if err := k8sYAML.NewYAMLOrJSONDecoder(bytes.NewBufferString(string(clientAlertPrometheusRules)), 1000).Decode(desiredClientAlertRule); err != nil {
+			c.log.Error(err, "Unable to retrieve client alert prometheus rules.", "prometheusRule", klog.KRef(desiredClientAlertRule.Namespace, desiredClientAlertRule.Name))
 			return ctrl.Result{}, err
 		}
 
+		clientAlertRule := &monitoringv1.PrometheusRule{}
+		clientAlertRule.SetName(desiredClientAlertRule.Name)
 		clientAlertRule.SetNamespace(c.OperatorNamespace)
 
 		err = c.createOrUpdate(clientAlertRule, func() error {
+			clientAlertRule.Spec = desiredClientAlertRule.Spec
 			applyLabels(c.operatorConfigMap.Data["OCS_METRICS_LABELS"], &clientAlertRule.ObjectMeta)
 			return c.own(clientAlertRule)
 		})
