@@ -46,11 +46,13 @@ import (
 	secv1 "github.com/openshift/api/security/v1"
 	opv1a1 "github.com/operator-framework/api/pkg/operators/v1alpha1"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
+	ramenv1alpha1 "github.com/ramendr/ramen/api/v1alpha1"
 	ocstlsv1 "github.com/red-hat-storage/ocs-tls-profiles/api/v1"
 	admrv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -347,6 +349,7 @@ func (c *OperatorConfigMapReconciler) SetupWithManager(mgr ctrl.Manager) error {
 //+kubebuilder:rbac:groups=csi.ceph.io,resources=operatorconfigs,verbs=get;list;update;create;watch;delete
 //+kubebuilder:rbac:groups=csi.ceph.io,resources=drivers,verbs=get;list;update;create;watch;delete
 //+kubebuilder:rbac:groups=config.openshift.io,resources=infrastructures,verbs=get;list;watch
+//+kubebuilder:rbac:groups=ramendr.openshift.io,resources=drclusterconfigs,verbs=get;list;watch
 
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.8.3/pkg/reconcile
@@ -436,11 +439,6 @@ func (c *OperatorConfigMapReconciler) Reconcile(ctx context.Context, req ctrl.Re
 			return ctrl.Result{}, err
 		}
 
-		if err := c.reconcileRecipeOperatorSubscription(); err != nil {
-			c.log.Error(err, "unable to reconcile Recipe Operator subscription")
-			return ctrl.Result{}, err
-		}
-
 		if err := c.reconcileODFSnapshotterSubscription(); err != nil {
 			c.log.Error(err, "unable to reconcile ODF External Snapshotter Operator subscription")
 			return ctrl.Result{}, err
@@ -448,6 +446,12 @@ func (c *OperatorConfigMapReconciler) Reconcile(ctx context.Context, req ctrl.Re
 
 		if err := c.reconcileOCSTLSProfilesSubscription(); err != nil {
 			c.log.Error(err, "unable to reconcile OCS TLS Profiles subscription")
+			return ctrl.Result{}, err
+		}
+
+		//TODO: remove this in 5.2
+		if err := c.manageRecipeSubscriptionOwnership(); err != nil {
+			c.log.Error(err, "unable to remove recipe operator")
 			return ctrl.Result{}, err
 		}
 
@@ -1267,20 +1271,6 @@ func (c *OperatorConfigMapReconciler) reconcileCephCSIOperatorSubscription() err
 	return nil
 }
 
-func (c *OperatorConfigMapReconciler) reconcileRecipeOperatorSubscription() error {
-	recipeOperatorSubscription, err := getSubscriptionByPackageName(c.ctx, c.Client, c.OperatorNamespace, "recipe")
-	if err != nil {
-		return err
-	}
-	if c.subscriptionChannel != "" && c.subscriptionChannel != recipeOperatorSubscription.Spec.Channel {
-		recipeOperatorSubscription.Spec.Channel = c.subscriptionChannel
-		if err := c.update(recipeOperatorSubscription); err != nil {
-			return fmt.Errorf("failed to update subscription channel of 'recipe' to %v: %v", c.subscriptionChannel, err)
-		}
-	}
-	return nil
-}
-
 func (c *OperatorConfigMapReconciler) reconcileODFSnapshotterSubscription() error {
 	odfSnapshotterSubscription, err := getSubscriptionByPackageName(c.ctx, c.Client, c.OperatorNamespace, "odf-external-snapshotter-operator")
 	if err != nil {
@@ -1605,6 +1595,65 @@ func (c *OperatorConfigMapReconciler) shouldDisableAutoFencing() bool {
 		return true
 	}
 	return false
+}
+
+func (c *OperatorConfigMapReconciler) manageRecipeSubscriptionOwnership() error {
+	drClusterConfigList := &ramenv1alpha1.DRClusterConfigList{}
+	if err := c.list(drClusterConfigList, client.Limit(1)); err != nil {
+		if meta.IsNoMatchError(err) {
+			return c.deleteRecipeSubsAndCsv()
+		}
+		return fmt.Errorf("failed to list DRClusterConfigs: %w", err)
+	} else if len(drClusterConfigList.Items) == 0 {
+		return c.deleteRecipeSubsAndCsv()
+	}
+
+	recipeOperatorSubscription, err := getSubscriptionByPackageName(c.ctx, c.Client, c.OperatorNamespace, "recipe")
+	if client.IgnoreNotFound(err) != nil {
+		return err
+	} else if recipeOperatorSubscription == nil {
+		return nil
+	} else if utils.AddLabel(recipeOperatorSubscription, "odf.openshift.io/ownership-released", "true") {
+		if err := c.update(recipeOperatorSubscription); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (c *OperatorConfigMapReconciler) deleteRecipeSubsAndCsv() error {
+	recipeOperatorSubscription, err := getSubscriptionByPackageName(c.ctx, c.Client, c.OperatorNamespace, "recipe")
+	if client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	if recipeOperatorSubscription != nil {
+		if recipeOperatorSubscription.GetDeletionTimestamp().IsZero() {
+			if err := c.delete(recipeOperatorSubscription); client.IgnoreNotFound(err) != nil {
+				return err
+			}
+		}
+		return fmt.Errorf("waiting for recipe subs to be deleted before deleting the csv")
+	}
+
+	csvList := &metav1.PartialObjectMetadataList{}
+	csvList.SetGroupVersionKind(opv1a1.SchemeGroupVersion.WithKind("ClusterServiceVersion"))
+	if err := c.list(csvList, client.InNamespace(c.OperatorNamespace)); err != nil {
+		return fmt.Errorf("failed to list csv: %v", err)
+	}
+	recipeCsvList := utils.Filter(csvList.Items, func(csv *metav1.PartialObjectMetadata) bool {
+		return strings.HasPrefix(csv.Name, "recipe")
+	})
+	for i := range recipeCsvList {
+		csv := &recipeCsvList[i]
+		if csv.GetDeletionTimestamp().IsZero() {
+			if err := c.delete(csv); err != nil {
+				c.log.Error(err, "failed to delete recipe operator csv")
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func adjustPluginCpuResourcesForIbmZ(resources any, adjustFactor float64) {
