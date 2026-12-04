@@ -10,6 +10,8 @@ ${OPM} render --output=yaml ${CSI_ADDONS_BUNDLE_IMG} > catalog/csi-adddons-bundl
 ${OPM} render --output=yaml ${CEPH_CSI_BUNDLE_IMG} > catalog/cephcsi-operator-bundle.yaml
 ${OPM} render --output=yaml ${RECIPE_BUNDLE_IMG} > catalog/recipe.yaml
 ${OPM} render --output=yaml ${SNAPSHOT_CONTROLLER_BUNDLE_IMG} > catalog/odf-external-snapshotter-operator-bundle.yaml
+${OPM} render --output=yaml ${OCS_TLS_BUNDLE_IMG} > catalog/ocs-tls.yaml
+
 
 cat << EOF >> catalog/index.yaml
 ---
@@ -62,6 +64,16 @@ package: odf-external-snapshotter-operator
 name: alpha
 entries:
   - name: $SNAPSHOT_CONTROLLER_PACKAGE_NAME.v$SNAPSHOT_CONTROLLER_PACKAGE_VERSION
+---
+defaultChannel: alpha
+name: $OCS_TLS_BUNDLE_NAME
+schema: olm.package
+---
+schema: olm.channel
+package: ocs-tls-profiles
+name: alpha
+entries:
+  - name: $OCS_TLS_BUNDLE_NAME.v$OCS_TLS_BUNDLE_VERSION
 EOF
 
 ${OPM} validate catalog
