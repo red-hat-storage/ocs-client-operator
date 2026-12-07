@@ -283,6 +283,14 @@ rules:
 - apiGroups:
   - ramendr.openshift.io
   resources:
+  - drclusterconfigs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ramendr.openshift.io
+  resources:
   - maintenancemodes
   verbs:
   - create
