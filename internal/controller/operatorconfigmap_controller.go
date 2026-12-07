@@ -1636,21 +1636,19 @@ func (c *OperatorConfigMapReconciler) deleteRecipeSubsAndCsv() error {
 		return fmt.Errorf("waiting for recipe subs to be deleted before deleting the csv")
 	}
 
-	csvList := &metav1.PartialObjectMetadataList{}
-	csvList.SetGroupVersionKind(opv1a1.SchemeGroupVersion.WithKind("ClusterServiceVersion"))
+	csvList := &opv1a1.ClusterServiceVersionList{}
 	if err := c.list(csvList, client.InNamespace(c.OperatorNamespace)); err != nil {
 		return fmt.Errorf("failed to list csv: %v", err)
 	}
-	recipeCsvList := utils.Filter(csvList.Items, func(csv *metav1.PartialObjectMetadata) bool {
-		return strings.HasPrefix(csv.Name, "recipe")
+	recipeCsvList := utils.Filter(csvList.Items, func(csv *opv1a1.ClusterServiceVersion) bool {
+		return strings.HasPrefix(csv.Name, "recipe") && !csv.IsCopied() && csv.GetDeletionTimestamp().IsZero()
 	})
 	for i := range recipeCsvList {
 		csv := &recipeCsvList[i]
-		if csv.GetDeletionTimestamp().IsZero() {
-			if err := c.delete(csv); client.IgnoreNotFound(err) != nil {
-				return fmt.Errorf("failed to delete recipe operator csv: %v", err)
-			}
+		if err := c.delete(csv); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("failed to delete recipe operator csv: %v", err)
 		}
+
 	}
 	return nil
 }
