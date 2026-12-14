@@ -24,7 +24,8 @@ import (
 )
 
 const (
-	obcControllerFinalizer = "ocs.openshift.io/obccleanup"
+	obcControllerFinalizer     = "ocs.openshift.io/obccleanup"
+	internalComponentFinalizer = "ocs.openshift.io/internal-component"
 )
 
 // ObcReconciler reconciles a ObjectBucketClaim object
@@ -106,6 +107,24 @@ func (r *obcReconcile) reconcilePhases() (ctrl.Result, error) {
 		return reconcile.Result{}, nil
 	}
 
+	// StorageClients can be created by users or by ocs-operator. Those created by
+	// ocs-operator carry the internal component finalizer and should be skipped.
+	if controllerutil.ContainsFinalizer(storageClient, internalComponentFinalizer) {
+		r.log.Info("StorageClient is an internal component; skipping OBC reconciliation",
+			"storageClient", storageClient.Name)
+		// Clean up the client controller's finalizer only on internal shadow OBCs.
+		if isRemoteObc(&r.obc) {
+			return r.removeObcFinalizer()
+		}
+		return reconcile.Result{}, nil
+	}
+
+	// Provider-created OBCs must not be forwarded back to the provider.
+	if isRemoteObc(&r.obc) {
+		r.log.Info("OBC was created remotely; skipping OBC reconciliation")
+		return reconcile.Result{}, nil
+	}
+
 	tlsConfig, err := utils.LoadClientTLSConfig(r.ctx, r.Client, storageClient, utils.GetOperatorNamespace())
 	if err != nil {
 		r.log.Error(err, "failed to load client TLS config")
@@ -131,6 +150,24 @@ func (r *obcReconcile) reconcilePhases() (ctrl.Result, error) {
 		result, err = r.handleObcDeletion(ocsProviderClient, storageClient)
 	}
 	return result, err
+}
+
+// isRemoteObc identifies provider-created OBCs by their annotation or labels.
+func isRemoteObc(obc *nbv1.ObjectBucketClaim) bool {
+	if obc.Annotations["remote-obc-creation"] == "true" {
+		return true
+	}
+
+	remoteObcLabelKeys := []string{
+		"remote-obc-name",
+		"remote-obc-namespace",
+		"remote-obc-uid",
+		"storage-consumer-name",
+		"storage-consumer-uuid",
+	}
+	return slices.ContainsFunc(remoteObcLabelKeys, func(key string) bool {
+		return metav1.HasLabel(obc.ObjectMeta, key)
+	})
 }
 
 // handleObcCreationOrUpdate handles the creation or update phase of the OBC reconciliation.
@@ -179,6 +216,11 @@ func (r *obcReconcile) handleObcDeletion(
 		return reconcile.Result{}, fmt.Errorf("failed to call gRPC call Notify - NotifyObcDeleted: %w", err)
 	}
 	r.log.Info("Notify of OBC deleted completed")
+	return r.removeObcFinalizer()
+}
+
+// removeObcFinalizer removes the ocs.openshift.io/obccleanup finalizer.
+func (r *obcReconcile) removeObcFinalizer() (ctrl.Result, error) {
 	if controllerutil.RemoveFinalizer(&r.obc, obcControllerFinalizer) {
 		r.log.Info("removing finalizer from OBC")
 		if err := r.Update(r.ctx, &r.obc); err != nil {
