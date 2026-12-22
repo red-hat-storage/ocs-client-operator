@@ -33,3 +33,20 @@ spec:
       for: 5s
       labels:
         severity: critical
+  - name: ceph-csi-alert.rules
+    rules:
+    - alert: CephCSIPluginCPUThrottled
+      annotations:
+        description: The {{ $labels.container }} container of {{ $labels.pod }} on node {{ $labels.node }} has been CPU throttled in {{ $value | humanizePercentage }} of its CFS periods for more than 15 minutes. Volume stage, publish and unstage operations on this node are slow and can time out, so pods and VMs using Ceph volumes may fail to start or stop. Raise the CPU limit of the CSI plugin container.
+        message: CSI plugin {{ $labels.pod }} on node {{ $labels.node }} is CPU throttled.
+        runbook_url: https://github.com/openshift/runbooks/blob/master/alerts/openshift-container-storage-operator/CephCSIPluginCPUThrottled.md
+        severity_level: warning
+        storage_type: ceph
+      expr: |
+        sum by (namespace, pod, container, node) (rate(container_cpu_cfs_throttled_periods_total{container=~"csi-.*plugin", pod=~".*csi.ceph.com-(nodeplugin|ctrlplugin)-.*"}[5m]))
+          /
+        sum by (namespace, pod, container, node) (rate(container_cpu_cfs_periods_total{container=~"csi-.*plugin", pod=~".*csi.ceph.com-(nodeplugin|ctrlplugin)-.*"}[5m]))
+          > 0.25
+      for: 15m
+      labels:
+        severity: warning

@@ -1465,8 +1465,10 @@ func (c *OperatorConfigMapReconciler) checkIfTNFCluster() (bool, error) {
 		return false, fmt.Errorf("controlPlaneTopology is not set in infrastructure resource")
 	}
 
-	isTnfCluster := infra.Status.ControlPlaneTopology == "DualReplica"
-	c.log.Info("Cluster is running in DualReplica topology (TwoNodeFenced)", "DualReplica", isTnfCluster)
+	isTnfCluster := infra.Status.ControlPlaneTopology == configv1.DualReplicaTopologyMode
+	if isTnfCluster {
+		c.log.Info("Cluster control plane topology is DualReplica (TwoNodeFenced), using TNF CSI resource defaults")
+	}
 
 	return isTnfCluster, nil
 }
