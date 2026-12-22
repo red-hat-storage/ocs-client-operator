@@ -28,6 +28,7 @@ import (
 	"github.com/red-hat-storage/ocs-client-operator/pkg/templates"
 	"github.com/red-hat-storage/ocs-client-operator/pkg/utils"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -61,6 +62,7 @@ func (c *ResourceCollector) Collect(ch chan<- prometheus.Metric) {
 
 	storageClients := &v1alpha1.StorageClientList{}
 	if err := c.client.List(ctx, storageClients); err != nil {
+		klog.Errorf("failed to list StorageClients: %v", err)
 		return
 	}
 
@@ -129,6 +131,7 @@ func (c *ResourceCollector) collectPVCount(ctx context.Context, ch chan<- promet
 		sc := &storageClients.Items[i]
 		profileName, err := c.cephfsClientProfileName(ctx, sc)
 		if err != nil {
+			klog.Errorf("failed to get CephFS ClientProfile for StorageClient %q: %v", sc.Name, err)
 			continue
 		}
 
@@ -136,6 +139,7 @@ func (c *ResourceCollector) collectPVCount(ctx context.Context, ch chan<- promet
 		if profileName != "" {
 			pvList := &corev1.PersistentVolumeList{}
 			if err := c.client.List(ctx, pvList, client.MatchingFields{utils.PVClusterIDIndexName: profileName}); err != nil {
+				klog.Errorf("failed to list PersistentVolumes for CephFS ClientProfile %q of StorageClient %q: %v", profileName, sc.Name, err)
 				continue
 			}
 			for j := range pvList.Items {
@@ -164,6 +168,7 @@ func (c *ResourceCollector) collectVSCCount(ctx context.Context, ch chan<- prome
 		sc := &storageClients.Items[i]
 		profileName, err := c.cephfsClientProfileName(ctx, sc)
 		if err != nil {
+			klog.Errorf("failed to get CephFS ClientProfile for StorageClient %q: %v", sc.Name, err)
 			continue
 		}
 
@@ -171,6 +176,7 @@ func (c *ResourceCollector) collectVSCCount(ctx context.Context, ch chan<- prome
 		if profileName != "" {
 			vscList := &snapapi.VolumeSnapshotContentList{}
 			if err := c.client.List(ctx, vscList, client.MatchingFields{utils.VSCClusterIDIndexName: profileName}); err != nil {
+				klog.Errorf("failed to list VolumeSnapshotContents for CephFS ClientProfile %q of StorageClient %q: %v", profileName, sc.Name, err)
 				continue
 			}
 			for j := range vscList.Items {
@@ -191,7 +197,11 @@ func (c *ResourceCollector) collectVSCCount(ctx context.Context, ch chan<- prome
 func (c *ResourceCollector) collectUpgradeRequired(ctx context.Context, ch chan<- prometheus.Metric, storageClients *v1alpha1.StorageClientList) {
 	// Get current ocs-client-operator subscription channel
 	currentChannel, err := c.getCurrentSubscriptionChannel(ctx)
-	if err != nil || currentChannel == "" {
+	if err != nil {
+		klog.Errorf("failed to get current ocs-client-operator subscription channel: %v", err)
+		return
+	}
+	if currentChannel == "" {
 		return
 	}
 
