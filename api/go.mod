@@ -1,6 +1,6 @@
 module github.com/red-hat-storage/ocs-client-operator/api
 
-go 1.26.7
+go 1.26.9
 
 require (
 	k8s.io/api v0.37.2
