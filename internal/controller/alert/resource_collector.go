@@ -99,15 +99,19 @@ func (c *ResourceCollector) collectCertStatus(ch chan<- prometheus.Metric, stora
 	}
 }
 
-func (c *ResourceCollector) clientProfileName(ctx context.Context, sc *v1alpha1.StorageClient) (string, error) {
+// cephfsClientProfileName returns the name of the ClientProfile owned by sc that is
+// configured for CephFS, or the empty string when there is none.
+func (c *ResourceCollector) cephfsClientProfileName(ctx context.Context, sc *v1alpha1.StorageClient) (string, error) {
 	profileList := &csiopv1.ClientProfileList{}
 	if err := c.client.List(ctx, profileList, client.MatchingFields{utils.OwnerUIDIndexName: string(sc.UID)}); err != nil {
 		return "", err
 	}
-	if len(profileList.Items) == 0 {
-		return "", nil
+	for i := range profileList.Items {
+		if profileList.Items[i].Spec.CephFs != nil {
+			return profileList.Items[i].Name, nil
+		}
 	}
-	return profileList.Items[0].Name, nil
+	return "", nil
 }
 
 func (c *ResourceCollector) collectPVCount(ctx context.Context, ch chan<- prometheus.Metric, storageClients *v1alpha1.StorageClientList, driverName string) {
@@ -123,20 +127,21 @@ func (c *ResourceCollector) collectPVCount(ctx context.Context, ch chan<- promet
 
 	for i := range storageClients.Items {
 		sc := &storageClients.Items[i]
-		profileName, err := c.clientProfileName(ctx, sc)
-		if err != nil || profileName == "" {
-			continue
-		}
-
-		pvList := &corev1.PersistentVolumeList{}
-		if err := c.client.List(ctx, pvList, client.MatchingFields{utils.PVClusterIDIndexName: profileName}); err != nil {
+		profileName, err := c.cephfsClientProfileName(ctx, sc)
+		if err != nil {
 			continue
 		}
 
 		count := 0
-		for j := range pvList.Items {
-			if pvList.Items[j].Spec.CSI != nil && pvList.Items[j].Spec.CSI.Driver == driverName {
-				count++
+		if profileName != "" {
+			pvList := &corev1.PersistentVolumeList{}
+			if err := c.client.List(ctx, pvList, client.MatchingFields{utils.PVClusterIDIndexName: profileName}); err != nil {
+				continue
+			}
+			for j := range pvList.Items {
+				if pvList.Items[j].Spec.CSI != nil && pvList.Items[j].Spec.CSI.Driver == driverName {
+					count++
+				}
 			}
 		}
 
@@ -157,20 +162,21 @@ func (c *ResourceCollector) collectVSCCount(ctx context.Context, ch chan<- prome
 
 	for i := range storageClients.Items {
 		sc := &storageClients.Items[i]
-		profileName, err := c.clientProfileName(ctx, sc)
-		if err != nil || profileName == "" {
-			continue
-		}
-
-		vscList := &snapapi.VolumeSnapshotContentList{}
-		if err := c.client.List(ctx, vscList, client.MatchingFields{utils.VSCClusterIDIndexName: profileName}); err != nil {
+		profileName, err := c.cephfsClientProfileName(ctx, sc)
+		if err != nil {
 			continue
 		}
 
 		count := 0
-		for j := range vscList.Items {
-			if vscList.Items[j].Spec.Driver == driverName {
-				count++
+		if profileName != "" {
+			vscList := &snapapi.VolumeSnapshotContentList{}
+			if err := c.client.List(ctx, vscList, client.MatchingFields{utils.VSCClusterIDIndexName: profileName}); err != nil {
+				continue
+			}
+			for j := range vscList.Items {
+				if vscList.Items[j].Spec.Driver == driverName {
+					count++
+				}
 			}
 		}
 
